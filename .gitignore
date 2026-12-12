@@ -1,0 +1,15 @@
+# Ficheiros locais / sistema
+.DS_Store
+Thumbs.db
+desktop.ini
+*.tmp
+
+# Nunca enviar segredos
+.env
+.env.*
+*.secret.*
+
+# Folhas de cálculo com dados reais ficam fora do repositório
+*.xlsx
+*.xlsm
+*.xls

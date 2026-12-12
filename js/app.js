@@ -141,19 +141,83 @@ const cfg = window.APP_CONFIG || {};
 const configured = !!(cfg.SUPABASE_URL && cfg.SUPABASE_ANON_KEY && window.supabase);
 const db = configured ? window.supabase.createClient(cfg.SUPABASE_URL, cfg.SUPABASE_ANON_KEY) : null;
 
-function showApp(user) {
+// Sessão atual: utilizador, organizações a que pertence e organização ativa
+const SESSAO = { user: null, plataformaAdmin: false, orgs: [], org: null };
+const PAPEIS = { admin: 'Administrador', editor: 'Editor', leitor: 'Leitor' };
+const ORG_KEY = 'residuos-org-ativa';
+
+async function carregarAcessos(user) {
+  const [adm, mem] = await Promise.all([
+    db.from('plataforma_admins').select('user_id').eq('user_id', user.id).maybeSingle(),
+    db.from('membros').select('papel, organizacoes (id, nome)').eq('user_id', user.id),
+  ]);
+  SESSAO.plataformaAdmin = !!adm.data;
+  SESSAO.orgs = (mem.data || [])
+    .filter(m => m.organizacoes)
+    .map(m => ({ id: m.organizacoes.id, nome: m.organizacoes.nome, papel: m.papel }))
+    .sort((a, b) => a.nome.localeCompare(b.nome, 'pt'));
+  let guardada = null;
+  try { guardada = localStorage.getItem(ORG_KEY); } catch (e) {}
+  SESSAO.org = SESSAO.orgs.find(o => o.id === guardada) || SESSAO.orgs[0] || null;
+}
+
+function desenharUtilizador() {
+  const box = document.getElementById('userBox');
+  const { user, org, orgs, plataformaAdmin } = SESSAO;
+  if (!user) { box.innerHTML = ''; return; }
+
+  box.innerHTML = `
+    ${orgs.length > 1
+      ? `<select class="org-select" id="orgSelect" aria-label="Organização"></select>`
+      : `<div class="org-nome" id="orgNome"></div>`}
+    <div class="user-papel" id="userPapel"></div>
+    <div class="user-linha"><span id="userEmail"></span><button class="link-btn" id="logoutBtn">Sair</button></div>`;
+
+  if (orgs.length > 1) {
+    const sel = document.getElementById('orgSelect');
+    orgs.forEach(o => sel.add(new Option(o.nome, o.id, false, o.id === org.id)));
+    sel.onchange = () => {
+      SESSAO.org = orgs.find(o => o.id === sel.value);
+      try { localStorage.setItem(ORG_KEY, SESSAO.org.id); } catch (e) {}
+      desenharUtilizador();
+      route();
+    };
+  } else {
+    document.getElementById('orgNome').textContent = org ? org.nome : 'Sem organização';
+  }
+  const papeis = [org ? PAPEIS[org.papel] : null, plataformaAdmin ? 'Admin. da plataforma' : null].filter(Boolean);
+  document.getElementById('userPapel').textContent = papeis.join(' · ');
+  document.getElementById('userEmail').textContent = user.email;
+  document.getElementById('logoutBtn').onclick = () => db.auth.signOut();
+}
+
+async function showApp(user) {
   document.getElementById('login').hidden = true;
   document.getElementById('appLayout').hidden = false;
-  const box = document.getElementById('userBox');
-  box.innerHTML = user ? `<span></span> <button class="link-btn" id="logoutBtn">Sair</button>` : '';
-  if (user) {
-    box.querySelector('span').textContent = user.email;
-    document.getElementById('logoutBtn').onclick = () => db.auth.signOut();
+  const notice = document.getElementById('notice');
+
+  if (user && SESSAO.user?.id !== user.id) {
+    SESSAO.user = user;
+    await carregarAcessos(user);
   }
+  desenharUtilizador();
+
+  if (user && !SESSAO.org && !SESSAO.plataformaAdmin) {
+    // Conta sem organização: não mostra dados
+    notice.hidden = false;
+    notice.textContent = 'A sua conta ainda não tem acesso a nenhuma organização. Contacte o administrador da plataforma.';
+    document.getElementById('menu').hidden = true;
+    document.getElementById('pageTitle').textContent = 'Sem acesso';
+    document.getElementById('content').innerHTML = '';
+    return;
+  }
+  if (user) notice.hidden = true;
+  document.getElementById('menu').hidden = false;
   route();
 }
 
 function showLogin() {
+  Object.assign(SESSAO, { user: null, plataformaAdmin: false, orgs: [], org: null });
   document.getElementById('appLayout').hidden = true;
   document.getElementById('login').hidden = false;
 }
@@ -185,11 +249,11 @@ async function start() {
     return;
   }
 
+  // Dispara logo com a sessão atual (INITIAL_SESSION) e depois em cada login/logout
   db.auth.onAuthStateChange((_event, session) => {
-    session ? showApp(session.user) : showLogin();
+    // setTimeout evita chamar o Supabase dentro do próprio evento de autenticação
+    setTimeout(() => (session ? showApp(session.user) : showLogin()), 0);
   });
-  const { data } = await db.auth.getSession();
-  data.session ? showApp(data.session.user) : showLogin();
 }
 
 start();

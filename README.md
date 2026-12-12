@@ -19,15 +19,20 @@ assets/             Logótipos
 supabase/migrations Scripts SQL da base de dados (por ordem)
 ```
 
-## Modelo multi-cliente
+## Acesso
 
-A app é vendida a vários clientes a partir de um único projeto Supabase (**AMB**).
+Plataforma de uso próprio, no projeto Supabase **AMB**.
 
-- `organizacoes` — cada cliente é uma organização (NIF, nome, tipo de produtor, plano, ativo).
-- `membros` — utilizadores de cada organização, com papel `admin`, `editor` ou `leitor`.
-- `plataforma_admins` — administradores da plataforma (BRAViin), que criam e gerem organizações.
-- Todas as tabelas de dados terão `organizacao_id`; as regras RLS garantem que cada cliente só vê os seus dados.
-- Uma organização com `ativo = false` perde o acesso (ex.: subscrição terminada).
+- `autorizados` — contas que podem usar a app. Quem não estiver nesta lista não vê nenhum dado, mesmo que tenha conta no Supabase.
+- `organizacao` — dados do produtor/detentor (uma linha).
+- As tabelas de dados usam a regra RLS `private.autorizado()`.
+
+Para dar acesso a uma conta (criada em *Authentication → Users*):
+
+```sql
+insert into public.autorizados (user_id)
+select id from auth.users where email = 'email@exemplo.pt';
+```
 
 ## Configuração
 

@@ -141,53 +141,19 @@ const cfg = window.APP_CONFIG || {};
 const configured = !!(cfg.SUPABASE_URL && cfg.SUPABASE_ANON_KEY && window.supabase);
 const db = configured ? window.supabase.createClient(cfg.SUPABASE_URL, cfg.SUPABASE_ANON_KEY) : null;
 
-// Sessão atual: utilizador, organizações a que pertence e organização ativa
-const SESSAO = { user: null, plataformaAdmin: false, orgs: [], org: null };
-const PAPEIS = { admin: 'Administrador', editor: 'Editor', leitor: 'Leitor' };
-const ORG_KEY = 'residuos-org-ativa';
+// Sessão atual: utilizador e se está autorizado a usar a app
+const SESSAO = { user: null, autorizado: false };
 
-async function carregarAcessos(user) {
-  const [adm, mem] = await Promise.all([
-    db.from('plataforma_admins').select('user_id').eq('user_id', user.id).maybeSingle(),
-    db.from('membros').select('papel, organizacoes (id, nome)').eq('user_id', user.id),
-  ]);
-  SESSAO.plataformaAdmin = !!adm.data;
-  SESSAO.orgs = (mem.data || [])
-    .filter(m => m.organizacoes)
-    .map(m => ({ id: m.organizacoes.id, nome: m.organizacoes.nome, papel: m.papel }))
-    .sort((a, b) => a.nome.localeCompare(b.nome, 'pt'));
-  let guardada = null;
-  try { guardada = localStorage.getItem(ORG_KEY); } catch (e) {}
-  SESSAO.org = SESSAO.orgs.find(o => o.id === guardada) || SESSAO.orgs[0] || null;
+async function verificarAutorizacao(user) {
+  const { data } = await db.from('autorizados').select('user_id').eq('user_id', user.id).maybeSingle();
+  SESSAO.autorizado = !!data;
 }
 
 function desenharUtilizador() {
   const box = document.getElementById('userBox');
-  const { user, org, orgs, plataformaAdmin } = SESSAO;
-  if (!user) { box.innerHTML = ''; return; }
-
-  box.innerHTML = `
-    ${orgs.length > 1
-      ? `<select class="org-select" id="orgSelect" aria-label="Organização"></select>`
-      : `<div class="org-nome" id="orgNome"></div>`}
-    <div class="user-papel" id="userPapel"></div>
-    <div class="user-linha"><span id="userEmail"></span><button class="link-btn" id="logoutBtn">Sair</button></div>`;
-
-  if (orgs.length > 1) {
-    const sel = document.getElementById('orgSelect');
-    orgs.forEach(o => sel.add(new Option(o.nome, o.id, false, o.id === org.id)));
-    sel.onchange = () => {
-      SESSAO.org = orgs.find(o => o.id === sel.value);
-      try { localStorage.setItem(ORG_KEY, SESSAO.org.id); } catch (e) {}
-      desenharUtilizador();
-      route();
-    };
-  } else {
-    document.getElementById('orgNome').textContent = org ? org.nome : 'Sem organização';
-  }
-  const papeis = [org ? PAPEIS[org.papel] : null, plataformaAdmin ? 'Admin. da plataforma' : null].filter(Boolean);
-  document.getElementById('userPapel').textContent = papeis.join(' · ');
-  document.getElementById('userEmail').textContent = user.email;
+  if (!SESSAO.user) { box.innerHTML = ''; return; }
+  box.innerHTML = `<div class="user-linha"><span id="userEmail"></span><button class="link-btn" id="logoutBtn">Sair</button></div>`;
+  document.getElementById('userEmail').textContent = SESSAO.user.email;
   document.getElementById('logoutBtn').onclick = () => db.auth.signOut();
 }
 
@@ -198,14 +164,14 @@ async function showApp(user) {
 
   if (user && SESSAO.user?.id !== user.id) {
     SESSAO.user = user;
-    await carregarAcessos(user);
+    await verificarAutorizacao(user);
   }
   desenharUtilizador();
 
-  if (user && !SESSAO.org && !SESSAO.plataformaAdmin) {
-    // Conta sem organização: não mostra dados
+  if (user && !SESSAO.autorizado) {
+    // Conta sem autorização: não mostra dados
     notice.hidden = false;
-    notice.textContent = 'A sua conta ainda não tem acesso a nenhuma organização. Contacte o administrador da plataforma.';
+    notice.textContent = 'Esta conta não tem acesso à plataforma.';
     document.getElementById('menu').hidden = true;
     document.getElementById('pageTitle').textContent = 'Sem acesso';
     document.getElementById('content').innerHTML = '';
@@ -217,7 +183,7 @@ async function showApp(user) {
 }
 
 function showLogin() {
-  Object.assign(SESSAO, { user: null, plataformaAdmin: false, orgs: [], org: null });
+  Object.assign(SESSAO, { user: null, autorizado: false });
   document.getElementById('appLayout').hidden = true;
   document.getElementById('login').hidden = false;
 }
